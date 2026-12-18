@@ -17,13 +17,21 @@
   // ===== 원스토어 H5 Game SDK (v1.2.0) 공식 정적 ESM 로드 & Lifecycle 관리 =====
   import { createSDK } from "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js";
 
+  function normalizeInset(v, thresholdCss, maxCss) {
+    const n = Number(v) || 0;
+    if (n <= 0) return 0;
+    const dpr = window.devicePixelRatio || 1;
+    const cssVal = (n > thresholdCss && dpr > 1.2) ? Math.round(n / dpr) : n;
+    return Math.min(maxCss, Math.max(0, Math.round(cssVal)));
+  }
+
   function applySafeAreaVars(sa) {
     if (!sa) return;
     const root = document.documentElement;
-    root.style.setProperty('--one-sa-top', (Number(sa.top) || 0) + 'px');
-    root.style.setProperty('--one-sa-bottom', (Number(sa.bottom) || 0) + 'px');
-    root.style.setProperty('--one-sa-left', (Number(sa.left) || 0) + 'px');
-    root.style.setProperty('--one-sa-right', (Number(sa.right) || 0) + 'px');
+    root.style.setProperty('--one-sa-top', normalizeInset(sa.top, 64, 60) + 'px');
+    root.style.setProperty('--one-sa-bottom', normalizeInset(sa.bottom, 44, 36) + 'px');
+    root.style.setProperty('--one-sa-left', normalizeInset(sa.left, 40, 24) + 'px');
+    root.style.setProperty('--one-sa-right', normalizeInset(sa.right, 40, 24) + 'px');
   }
 
   const sdk = createSDK();
@@ -1711,15 +1719,36 @@
     height: 100dvh;
   }
   #app {
+    width: 100%;
+    max-width: 100%;
     height: 100%;
     height: 100dvh;
-    padding-top: max(env(safe-area-inset-top, 0px), var(--one-sa-top, 0px));
-    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--one-sa-bottom, 0px));
-    padding-left: max(env(safe-area-inset-left, 0px), var(--one-sa-left, 0px));
-    padding-right: max(env(safe-area-inset-right, 0px), var(--one-sa-right, 0px));
+    max-height: none;
+    padding: 0;
+  }
+  #hud {
+    padding-top: calc(7px + max(env(safe-area-inset-top, 0px), var(--one-sa-top, 0px)));
+    padding-left: calc(10px + max(env(safe-area-inset-left, 0px), var(--one-sa-left, 0px)));
+    padding-right: calc(10px + max(env(safe-area-inset-right, 0px), var(--one-sa-right, 0px)));
+  }
+  #controls {
+    padding-bottom: calc(9px + max(env(safe-area-inset-bottom, 0px), var(--one-sa-bottom, 0px)));
+    padding-left: calc(10px + max(env(safe-area-inset-left, 0px), var(--one-sa-left, 0px)));
+    padding-right: calc(10px + max(env(safe-area-inset-right, 0px), var(--one-sa-right, 0px)));
+  }
+  #titleScreen {
+    padding-top: calc(52px + max(env(safe-area-inset-top, 0px), var(--one-sa-top, 0px))) !important;
+    padding-bottom: calc(18px + max(env(safe-area-inset-bottom, 0px), var(--one-sa-bottom, 0px))) !important;
+  }
+  .title-float-btn {
+    top: calc(12px + max(env(safe-area-inset-top, 0px), var(--one-sa-top, 0px)));
   }
   @media (min-width: 500px) {
-    #app { height: 94vh; padding: 0; }
+    #app { max-width: 440px; max-height: 860px; height: 94vh; padding: 0; }
+    #hud { padding-top: 7px; padding-left: 10px; padding-right: 10px; }
+    #controls { padding-bottom: 9px; padding-left: 10px; padding-right: 10px; }
+    #titleScreen { padding: 52px 14px 18px !important; }
+    .title-float-btn { top: 12px; }
   }
   .btn-privacy-open {
     width: 100%; padding: 8px 10px; border-radius: 10px;
@@ -1831,7 +1860,7 @@
         <div class="bar-track"><div class="bar-fill" id="suspFill"></div></div>
       </div>
       <div class="meter-box">
-        <div class="meter-head">피버 <span><b id="feverVal">0</b>%</span></div>
+        <div class="meter-head">피버 <span><b id="feverVal">0%</b></span></div>
         <div class="bar-track"><div class="bar-fill" id="feverFill"></div></div>
       </div>
     </div>
@@ -6073,6 +6102,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
           try { audioCtx.suspend(); } catch (e) {}
         }
       }
+      requestAnimationFrame(() => { try { resizeCanvas(); } catch (e) {} });
     },
     onStarted() {
       // 원스토어 네이티브 로딩 종료 직후 게임 타이틀 화면이 즉시 노출되도록 스플래시 정리
@@ -6081,7 +6111,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
         sp.classList.add('fade-out');
         setTimeout(() => { sp.style.display = 'none'; }, 350);
       }
-      try { resize(); } catch (e) {}
+      requestAnimationFrame(() => { try { resizeCanvas(); } catch (e) {} });
     },
     onPause(ev) {
       sdkPausedWasRunning = running;
