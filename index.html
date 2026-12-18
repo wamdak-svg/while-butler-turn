@@ -12,6 +12,137 @@
 <meta property="og:description" content="설거지·TV·청소기 틈을 노려라! 6종 고양이와 105종 생활 소품 중력 테스트" />
 <meta property="og:type" content="website" />
 <title>집사가 등 돌린 사이</title>
+<link rel="modulepreload" href="https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js" />
+<script type="module">
+  // ===== 원스토어 H5 Game SDK (v1.2.0) 최상단 로드 & Lifecycle 관리 =====
+  const ONE_SDK_URLS = [
+    "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js",
+    "https://h5sdk.onestore.net/lib/1.2.0/onestore-h5-sdk.min.js",
+    "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.js",
+    "https://h5sdk.onestore.net/lib/1.2.0/onestore-h5-sdk.js"
+  ];
+
+  async function importOneStoreSDK() {
+    for (const url of ONE_SDK_URLS) {
+      try {
+        const mod = await import(url);
+        if (mod && typeof mod.createSDK === "function") {
+          window.__oneStoreSDKUrl = url;
+          return mod;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function applySafeAreaVars(sa) {
+    if (!sa) return;
+    const root = document.documentElement;
+    root.style.setProperty('--one-sa-top', (Number(sa.top) || 0) + 'px');
+    root.style.setProperty('--one-sa-bottom', (Number(sa.bottom) || 0) + 'px');
+    root.style.setProperty('--one-sa-left', (Number(sa.left) || 0) + 'px');
+    root.style.setProperty('--one-sa-right', (Number(sa.right) || 0) + 'px');
+  }
+
+  (async function bootOneStoreSDK() {
+    const mod = await importOneStoreSDK();
+    if (!mod) {
+      window.__oneStoreEnv = { supported: false, err: "SDK Load Unavailable" };
+      return;
+    }
+
+    const sdk = mod.createSDK();
+    window.__oneStoreSDK = sdk;
+
+    // 1) initializeAsync() 호출 전에 이벤트 리스너 및 백키 핸들러 선등록
+    sdk.on("pause", function (ev) {
+      if (window.__gameBridge && typeof window.__gameBridge.onPause === "function") {
+        window.__gameBridge.onPause(ev || {});
+      }
+    });
+    sdk.on("resume", function (ev) {
+      if (window.__gameBridge && typeof window.__gameBridge.onResume === "function") {
+        window.__gameBridge.onResume(ev || {});
+      }
+    });
+    sdk.on("exit", function () {
+      if (window.__gameBridge && typeof window.__gameBridge.onExit === "function") {
+        window.__gameBridge.onExit();
+      }
+    });
+    if (typeof sdk.onBackPressed === "function") {
+      sdk.onBackPressed(function () {
+        try {
+          if (window.__gameBridge && typeof window.__gameBridge.onBackPressed === "function") {
+            return window.__gameBridge.onBackPressed() === true;
+          }
+        } catch (e) {}
+        return false;
+      });
+    }
+
+    // 2) SDK 초기화 (core.getConfig)
+    sdk.initializeAsync()
+      .then(function (info) {
+        if (!info || info.err) {
+          window.__oneStoreEnv = { supported: false, err: info ? info.err : "Unknown" };
+          return;
+        }
+        window.__oneStoreEnv = { supported: true, info: info };
+
+        const syncEnv = function () {
+          if (info.safeArea) applySafeAreaVars(info.safeArea);
+          if (window.__gameBridge && typeof window.__gameBridge.applyEnv === "function") {
+            window.__gameBridge.applyEnv(info);
+          }
+        };
+        syncEnv();
+
+        // 3) 로딩 진행률 보고 (setLoadingProgress 0 -> 100) 후 startGameAsync()
+        let progress = 15;
+        try { sdk.setLoadingProgress(progress); } catch (e) {}
+
+        let started = false;
+        const finishAndStart = function () {
+          if (started) return;
+          started = true;
+          try { sdk.setLoadingProgress(100); } catch (e) {}
+          sdk.startGameAsync()
+            .then(function () {
+              window.__oneStoreStarted = true;
+              syncEnv();
+              if (window.__gameBridge && typeof window.__gameBridge.onStarted === "function") {
+                window.__gameBridge.onStarted();
+              }
+            })
+            .catch(function (e) {
+              console.error("startGameAsync 실패", e && e.reason, e && e.message);
+            });
+        };
+
+        const t0 = Date.now();
+        const timer = setInterval(function () {
+          let realPct = progress;
+          if (window.__gameBridge && typeof window.__gameBridge.getLoadProgress === "function") {
+            realPct = window.__gameBridge.getLoadProgress();
+          }
+          const elapsed = Date.now() - t0;
+          progress = Math.min(100, Math.max(progress + 20, realPct, elapsed >= 600 ? 100 : 0));
+          try { sdk.setLoadingProgress(progress); } catch (e) {}
+
+          if (progress >= 100 && document.readyState !== "loading") {
+            clearInterval(timer);
+            finishAndStart();
+          }
+        }, 80);
+      })
+      .catch(function (e) {
+        window.__oneStoreEnv = { supported: false, err: e && e.reason ? e.reason : "init_error" };
+        console.error("initializeAsync 실패", e && e.reason, e && e.message);
+      });
+  })();
+</script>
+
 <style>
   @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
 
@@ -1608,11 +1739,13 @@
   #app {
     height: 100%;
     height: 100dvh;
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-top: max(env(safe-area-inset-top, 0px), var(--one-sa-top, 0px));
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--one-sa-bottom, 0px));
+    padding-left: max(env(safe-area-inset-left, 0px), var(--one-sa-left, 0px));
+    padding-right: max(env(safe-area-inset-right, 0px), var(--one-sa-right, 0px));
   }
   @media (min-width: 500px) {
-    #app { height: 94vh; padding-top: 0; padding-bottom: 0; }
+    #app { height: 94vh; padding: 0; }
   }
   .btn-privacy-open {
     width: 100%; padding: 8px 10px; border-radius: 10px;
@@ -1921,9 +2054,6 @@
     </div>
   </div>
 
-    </div>
-  </div>
-
 
   <!-- Butler Nickname Registration Modal -->
   <div class="modal-bg" id="butlerNameModal" style="z-index:70;">
@@ -2214,6 +2344,10 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
 
   let audioCtx = null;
   let muted = false;
+  let sdkAudioMuted = false;
+  let sdkRingerSilent = false;
+  let sdkPausedWasRunning = false;
+  function isEffectivelyMuted() { return muted || sdkAudioMuted || sdkRingerSilent; }
   let bgmTimer = null;
   let bgmStep = 0;
   let bgmTrackIdx = 0;
@@ -2261,13 +2395,13 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
 
   function getSfxScale() {
     const sv = (save && typeof save.sfxVol === 'number') ? save.sfxVol : 4;
-    if (muted || sv <= 0) return 0;
+    if (isEffectivelyMuted() || sv <= 0) return 0;
     return sv / 4;
   }
 
   function playGoofyNote(freq, dur, wave = 'square', vol = 0.045, slideRatio = 1.0) {
     const bv = (save && typeof save.bgmVol === "number") ? save.bgmVol : 3;
-    if (muted || bv <= 0 || !audioCtx || !freq) return;
+    if (isEffectivelyMuted() || bv <= 0 || !audioCtx || !freq) return;
     vol = vol * (bv / 3);
     try {
       const now = audioCtx.currentTime;
@@ -2292,7 +2426,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
 
   function playGoofyAccent(kind) {
     const bv = (save && typeof save.bgmVol === "number") ? save.bgmVol : 3;
-    if (muted || bv <= 0 || !audioCtx || !kind) return;
+    if (isEffectivelyMuted() || bv <= 0 || !audioCtx || !kind) return;
     const scale = bv / 3;
     try {
       const now = audioCtx.currentTime;
@@ -2324,7 +2458,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
     if (pickRandom) bgmTrackIdx = Math.floor(Math.random() * HEALING_TRACKS.length);
     bgmStep = 0;
     const playStep = () => {
-      if (muted || !audioCtx || !running) return;
+      if (isEffectivelyMuted() || !audioCtx || !running) return;
       const track = HEALING_TRACKS[bgmTrackIdx];
       const idx = bgmStep % track.melody.length;
       const slide = (idx % 8 === 7) ? 0.86 : ((idx % 4 === 3) ? 1.07 : 1.0);
@@ -5908,6 +6042,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
     btnExitYes.addEventListener('click', () => {
       isExitingGame = true;
       try { persist(); } catch (e) {}
+      try { if (window.__oneStoreSDK && window.__oneStoreEnv && window.__oneStoreEnv.supported) { window.__oneStoreSDK.quit(); return; } } catch (e) {}
       try { if (window.Android && typeof window.Android.exitApp === 'function') { window.Android.exitApp(); return; } } catch (e) {}
       try { if (navigator.app && typeof navigator.app.exitApp === 'function') { navigator.app.exitApp(); return; } } catch (e) {}
       try { window.close(); } catch (e) {}
@@ -5925,6 +6060,7 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
   window.addEventListener('pointerdown', () => { ensureBackGuard(); }, { once: true, passive: true });
   window.addEventListener('popstate', () => {
     if (isExitingGame) return;
+    if (window.__oneStoreEnv && window.__oneStoreEnv.supported) return;
     handleBackNavigation();
   });
   window.addEventListener('keydown', e => {
@@ -5941,6 +6077,131 @@ const ASSETS = {"title": "data:image/webp;base64,UklGRpzIAABXRUJQVlA4IJDIAABwNgO
       const pm = document.getElementById('privacyModal');
       if (pm) pm.classList.add('open');
     });
+  }
+
+
+  // ===== 원스토어 H5 Game SDK <-> 게임 내부 브릿지 =====
+  window.__gameBridge = {
+    getLoadProgress() {
+      const list = Object.values(IMG);
+      if (!list.length) return 100;
+      let done = 0;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].complete) done++;
+      }
+      return Math.round((done / list.length) * 100);
+    },
+    applyEnv(info) {
+      if (!info) return;
+      if (typeof info.ringerSilent === 'boolean') {
+        sdkRingerSilent = info.ringerSilent;
+        if (sdkRingerSilent && audioCtx && audioCtx.state === 'running') {
+          try { audioCtx.suspend(); } catch (e) {}
+        }
+      }
+    },
+    onStarted() {
+      // 원스토어 네이티브 로딩 종료 직후 게임 타이틀 화면이 즉시 노출되도록 스플래시 정리
+      const sp = document.getElementById('splashScreen');
+      if (sp) {
+        sp.classList.add('fade-out');
+        setTimeout(() => { sp.style.display = 'none'; }, 350);
+      }
+      try { resize(); } catch (e) {}
+    },
+    onPause(ev) {
+      sdkPausedWasRunning = running;
+      sdkAudioMuted = true;
+      if (running) {
+        running = false;
+        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+        G.charging = false; G.chargeVal = 0; activeAttackPointerId = null;
+        const ctw = document.getElementById('centerTimingWrap');
+        if (ctw) ctw.classList.remove('show');
+      }
+      try { stopHealingBgm(); } catch (e) {}
+      if (audioCtx && audioCtx.state === 'running') {
+        try { audioCtx.suspend(); } catch (e) {}
+      }
+    },
+    onResume(ev) {
+      if (ev && typeof ev.ringerSilent === 'boolean') {
+        sdkRingerSilent = ev.ringerSilent;
+      }
+      sdkAudioMuted = false;
+      if (!isEffectivelyMuted() && audioCtx && audioCtx.state === 'suspended') {
+        try { audioCtx.resume(); } catch (e) {}
+      }
+      if (sdkPausedWasRunning) {
+        sdkPausedWasRunning = false;
+        const anyBlocking =
+          document.getElementById('resultModal').classList.contains('open') ||
+          document.getElementById('stageClearModal').classList.contains('open') ||
+          document.getElementById('guideModal').classList.contains('open') ||
+          document.getElementById('soundModal').classList.contains('open') ||
+          document.getElementById('homeConfirmModal').classList.contains('open') ||
+          document.getElementById('exitConfirmModal').classList.contains('open') ||
+          document.getElementById('snackOverlay').style.display === 'flex' ||
+          document.getElementById('shieldCutinOverlay').classList.contains('show');
+        if (!anyBlocking && !running && document.getElementById('titleScreen').style.display === 'none') {
+          running = true;
+          lastT = performance.now();
+          try { startHealingBgm(false); } catch (e) {}
+          rafId = requestAnimationFrame(loop);
+        }
+      }
+    },
+    onExit() {
+      // 동기 저장 (0.5초 이내 즉시 완료) — sdk.quit() 재호출 금지
+      try { stopHealingBgm(); } catch (e) {}
+      try { persist(); } catch (e) {}
+    },
+    onBackPressed() {
+      // 동기 처리 (<200ms): 열려 있는 팝업이 있으면 닫고 true 반환, 없으면 false 반환해 원스토어 종료 팝업 실행
+      const dismissible = [
+        'privacyModal',
+        'repayZoomModal',
+        'repayCutinModal',
+        'soundModal',
+        'rankingModal',
+        'butlerNameModal',
+        'codexModal',
+        'breedsModal',
+        'repayModal',
+        'guideModal'
+      ];
+      for (let i = 0; i < dismissible.length; i++) {
+        const mid = dismissible[i];
+        const mEl = document.getElementById(mid);
+        if (mEl && mEl.classList.contains('open')) {
+          if (mid === 'guideModal') {
+            const skipBtn = document.getElementById('btnGuideSkip');
+            if (skipBtn) skipBtn.click();
+            else mEl.classList.remove('open');
+          } else {
+            mEl.classList.remove('open');
+          }
+          return true;
+        }
+      }
+      const hcModal = document.getElementById('homeConfirmModal');
+      if (hcModal && hcModal.classList.contains('open')) {
+        closeHomeConfirmModal(true);
+        return true;
+      }
+      const exModal = document.getElementById('exitConfirmModal');
+      if (exModal && exModal.classList.contains('open')) {
+        closeExitConfirmModal(true);
+        return true;
+      }
+      return false;
+    }
+  };
+
+  // 이미 SDK가 초기화/실행 완료된 상태라면 즉시 환경·노출 동기화
+  if (window.__oneStoreEnv && window.__oneStoreEnv.supported) {
+    window.__gameBridge.applyEnv(window.__oneStoreEnv.info);
+    if (window.__oneStoreStarted) window.__gameBridge.onStarted();
   }
 
 })();
