@@ -14,26 +14,8 @@
 <title>집사가 등 돌린 사이</title>
 <link rel="modulepreload" href="https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js" />
 <script type="module">
-  // ===== 원스토어 H5 Game SDK (v1.2.0) 최상단 로드 & Lifecycle 관리 =====
-  const ONE_SDK_URLS = [
-    "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js",
-    "https://h5sdk.onestore.net/lib/1.2.0/onestore-h5-sdk.min.js",
-    "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.js",
-    "https://h5sdk.onestore.net/lib/1.2.0/onestore-h5-sdk.js"
-  ];
-
-  async function importOneStoreSDK() {
-    for (const url of ONE_SDK_URLS) {
-      try {
-        const mod = await import(url);
-        if (mod && typeof mod.createSDK === "function") {
-          window.__oneStoreSDKUrl = url;
-          return mod;
-        }
-      } catch (e) {}
-    }
-    return null;
-  }
+  // ===== 원스토어 H5 Game SDK (v1.2.0) 공식 정적 ESM 로드 & Lifecycle 관리 =====
+  import { createSDK } from "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js";
 
   function applySafeAreaVars(sa) {
     if (!sa) return;
@@ -44,103 +26,95 @@
     root.style.setProperty('--one-sa-right', (Number(sa.right) || 0) + 'px');
   }
 
-  (async function bootOneStoreSDK() {
-    const mod = await importOneStoreSDK();
-    if (!mod) {
-      window.__oneStoreEnv = { supported: false, err: "SDK Load Unavailable" };
-      return;
+  const sdk = createSDK();
+  window.__oneStoreSDK = sdk;
+
+  // 1) initializeAsync() 호출 전에 이벤트 리스너 및 백키 핸들러 선등록
+  sdk.on("pause", function (ev) {
+    if (window.__gameBridge && typeof window.__gameBridge.onPause === "function") {
+      window.__gameBridge.onPause(ev || {});
     }
-
-    const sdk = mod.createSDK();
-    window.__oneStoreSDK = sdk;
-
-    // 1) initializeAsync() 호출 전에 이벤트 리스너 및 백키 핸들러 선등록
-    sdk.on("pause", function (ev) {
-      if (window.__gameBridge && typeof window.__gameBridge.onPause === "function") {
-        window.__gameBridge.onPause(ev || {});
-      }
-    });
-    sdk.on("resume", function (ev) {
-      if (window.__gameBridge && typeof window.__gameBridge.onResume === "function") {
-        window.__gameBridge.onResume(ev || {});
-      }
-    });
-    sdk.on("exit", function () {
-      if (window.__gameBridge && typeof window.__gameBridge.onExit === "function") {
-        window.__gameBridge.onExit();
-      }
-    });
-    if (typeof sdk.onBackPressed === "function") {
-      sdk.onBackPressed(function () {
-        try {
-          if (window.__gameBridge && typeof window.__gameBridge.onBackPressed === "function") {
-            return window.__gameBridge.onBackPressed() === true;
-          }
-        } catch (e) {}
-        return false;
-      });
+  });
+  sdk.on("resume", function (ev) {
+    if (window.__gameBridge && typeof window.__gameBridge.onResume === "function") {
+      window.__gameBridge.onResume(ev || {});
     }
-
-    // 2) SDK 초기화 (core.getConfig)
-    sdk.initializeAsync()
-      .then(function (info) {
-        if (!info || info.err) {
-          window.__oneStoreEnv = { supported: false, err: info ? info.err : "Unknown" };
-          return;
+  });
+  sdk.on("exit", function () {
+    if (window.__gameBridge && typeof window.__gameBridge.onExit === "function") {
+      window.__gameBridge.onExit();
+    }
+  });
+  if (typeof sdk.onBackPressed === "function") {
+    sdk.onBackPressed(function () {
+      try {
+        if (window.__gameBridge && typeof window.__gameBridge.onBackPressed === "function") {
+          return window.__gameBridge.onBackPressed() === true;
         }
-        window.__oneStoreEnv = { supported: true, info: info };
+      } catch (e) {}
+      return false;
+    });
+  }
 
-        const syncEnv = function () {
-          if (info.safeArea) applySafeAreaVars(info.safeArea);
-          if (window.__gameBridge && typeof window.__gameBridge.applyEnv === "function") {
-            window.__gameBridge.applyEnv(info);
-          }
-        };
-        syncEnv();
+  // 2) SDK 초기화 (core.getConfig)
+  sdk.initializeAsync()
+    .then(function (info) {
+      if (!info || info.err) {
+        window.__oneStoreEnv = { supported: false, err: info ? info.err : "Unknown" };
+        return;
+      }
+      window.__oneStoreEnv = { supported: true, info: info };
 
-        // 3) 로딩 진행률 보고 (setLoadingProgress 0 -> 100) 후 startGameAsync()
-        let progress = 15;
+      const syncEnv = function () {
+        if (info.safeArea) applySafeAreaVars(info.safeArea);
+        if (window.__gameBridge && typeof window.__gameBridge.applyEnv === "function") {
+          window.__gameBridge.applyEnv(info);
+        }
+      };
+      syncEnv();
+
+      // 3) 로딩 진행률 보고 (setLoadingProgress 0 -> 100) 후 startGameAsync()
+      let progress = 15;
+      try { sdk.setLoadingProgress(progress); } catch (e) {}
+
+      let started = false;
+      const finishAndStart = function () {
+        if (started) return;
+        started = true;
+        try { sdk.setLoadingProgress(100); } catch (e) {}
+        sdk.startGameAsync()
+          .then(function () {
+            window.__oneStoreStarted = true;
+            syncEnv();
+            if (window.__gameBridge && typeof window.__gameBridge.onStarted === "function") {
+              window.__gameBridge.onStarted();
+            }
+          })
+          .catch(function (e) {
+            console.error("startGameAsync 실패", e && e.reason, e && e.message);
+          });
+      };
+
+      const t0 = Date.now();
+      const timer = setInterval(function () {
+        let realPct = progress;
+        if (window.__gameBridge && typeof window.__gameBridge.getLoadProgress === "function") {
+          realPct = window.__gameBridge.getLoadProgress();
+        }
+        const elapsed = Date.now() - t0;
+        progress = Math.min(100, Math.max(progress + 20, realPct, elapsed >= 600 ? 100 : 0));
         try { sdk.setLoadingProgress(progress); } catch (e) {}
 
-        let started = false;
-        const finishAndStart = function () {
-          if (started) return;
-          started = true;
-          try { sdk.setLoadingProgress(100); } catch (e) {}
-          sdk.startGameAsync()
-            .then(function () {
-              window.__oneStoreStarted = true;
-              syncEnv();
-              if (window.__gameBridge && typeof window.__gameBridge.onStarted === "function") {
-                window.__gameBridge.onStarted();
-              }
-            })
-            .catch(function (e) {
-              console.error("startGameAsync 실패", e && e.reason, e && e.message);
-            });
-        };
-
-        const t0 = Date.now();
-        const timer = setInterval(function () {
-          let realPct = progress;
-          if (window.__gameBridge && typeof window.__gameBridge.getLoadProgress === "function") {
-            realPct = window.__gameBridge.getLoadProgress();
-          }
-          const elapsed = Date.now() - t0;
-          progress = Math.min(100, Math.max(progress + 20, realPct, elapsed >= 600 ? 100 : 0));
-          try { sdk.setLoadingProgress(progress); } catch (e) {}
-
-          if (progress >= 100 && document.readyState !== "loading") {
-            clearInterval(timer);
-            finishAndStart();
-          }
-        }, 80);
-      })
-      .catch(function (e) {
-        window.__oneStoreEnv = { supported: false, err: e && e.reason ? e.reason : "init_error" };
-        console.error("initializeAsync 실패", e && e.reason, e && e.message);
-      });
-  })();
+        if (progress >= 100 && document.readyState !== "loading") {
+          clearInterval(timer);
+          finishAndStart();
+        }
+      }, 80);
+    })
+    .catch(function (e) {
+      window.__oneStoreEnv = { supported: false, err: e && e.reason ? e.reason : "init_error" };
+      console.error("initializeAsync 실패", e && e.reason, e && e.message);
+    });
 </script>
 
 <style>
